@@ -1,8 +1,10 @@
-# Voyage AI Reranker RAG Demo
+# RAG Demo: MongoDB Atlas Vector Search + Voyage AI Reranker
 
-A small RAG demo that shows the value of Voyage AI's **`rerank-2.5`** model
-([announcement](https://blog.voyageai.com/2025/08/11/rerank-2-5)) inside a
-two-stage retrieval pipeline:
+A small RAG demo that pairs **MongoDB Atlas Vector Search** as the first-stage
+retriever with Voyage AI's **`rerank-2.5`** model
+([announcement](https://blog.voyageai.com/2025/08/11/rerank-2-5)) as a
+second-stage reranker, to show the lift the reranker adds on top of Atlas
+retrieval in a two-stage pipeline:
 
 ```
 query → first-stage retrieval (text, vector, or hybrid) → Voyage rerank-2.5 → LLM answer (Grove)
