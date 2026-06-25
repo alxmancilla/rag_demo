@@ -1,0 +1,32 @@
+{
+  "queries": [
+    {"id": "q_returns_window", "query": "How long do I have to send something back if I change my mind?", "relevant": ["returns_window"]},
+    {"id": "q_returns_how_to", "query": "What are the steps to start a return on my account?", "relevant": ["returns_how_to"]},
+    {"id": "q_refund_timing", "query": "When will I get my money back after the warehouse gets my return?", "relevant": ["refund_timing"]},
+    {"id": "q_exchanges", "query": "Can I swap an item for a different size or color?", "relevant": ["exchanges"]},
+    {"id": "q_shipping_times", "query": "How many business days does standard delivery take?", "relevant": ["shipping_times"]},
+    {"id": "q_shipping_costs", "query": "How much does shipping cost and when is it free?", "relevant": ["shipping_costs"]},
+    {"id": "q_international", "query": "Do you ship internationally and how long does it take?", "relevant": ["international_shipping"]},
+    {"id": "q_backorder", "query": "When do backordered items usually ship?", "relevant": ["backorder"]},
+    {"id": "q_order_cancel", "query": "Can I cancel my order after I just placed it?", "relevant": ["order_cancel"]},
+    {"id": "q_order_tracking", "query": "Where do I find the tracking for my shipment?", "relevant": ["order_tracking"]},
+    {"id": "q_price_match", "query": "Do you match a lower advertised price from another retailer?", "relevant": ["price_match"]},
+    {"id": "q_gift_cards", "query": "Do digital gift cards expire and can I stack promo codes?", "relevant": ["gift_cards"]},
+    {"id": "q_warranty_overview", "query": "What kind of warranty backs your gear?", "relevant": ["warranty_overview"]},
+    {"id": "q_warranty_scope", "query": "What defects does the warranty actually cover?", "relevant": ["warranty_scope"]},
+    {"id": "q_warranty_claim", "query": "How do I file a warranty claim for a defective product?", "relevant": ["warranty_claim"]},
+    {"id": "q_headlamp_battery", "query": "How many hours does the Trailblazer headlamp battery last?", "relevant": ["headlamp_battery"]},
+    {"id": "q_lantern_battery", "query": "How long does the Basecamp lantern run on a charge?", "relevant": ["lantern_battery"]},
+    {"id": "q_tent_weight", "query": "What is the packed weight of the two-person backpacking tent?", "relevant": ["tent_weight"]},
+    {"id": "q_tent_setup", "query": "How do I pitch the Summit 2P tent?", "relevant": ["tent_setup"]},
+    {"id": "q_sleeping_bag", "query": "What temperature rating does the mummy sleeping bag have?", "relevant": ["sleeping_bag"]},
+    {"id": "q_backpack", "query": "Is the 45 liter pack carry-on friendly for travel?", "relevant": ["backpack_overview"]},
+    {"id": "q_care", "query": "How should I wash my technical fabric gear?", "relevant": ["care_washing"]}
+  ],
+  "instruction_queries": [
+    {"id": "iq_lantern_charge", "query": "How do I recharge it?", "instruction": "The customer is asking about the Basecamp solar lantern, not the headlamp.", "relevant": ["lantern_charging"]},
+    {"id": "iq_headlamp_charge", "query": "How do I recharge it?", "instruction": "The customer is asking about the Trailblazer headlamp, not the lantern.", "relevant": ["headlamp_charging"]},
+    {"id": "iq_lantern_batt", "query": "How long does the battery last on a single charge?", "instruction": "Answer only for the Basecamp lantern, not the headlamp.", "relevant": ["lantern_battery"]},
+    {"id": "iq_headlamp_batt", "query": "How long does the battery last on a single charge?", "instruction": "Answer only for the Trailblazer headlamp, not the lantern.", "relevant": ["headlamp_battery"]}
+  ]
+}

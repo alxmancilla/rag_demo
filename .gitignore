@@ -1,0 +1,7 @@
+.env
+.venv/
+__pycache__/
+*.pyc
+
+# Generated synthetic datasets (regenerate with generate_data.py)
+data/documents_*.json

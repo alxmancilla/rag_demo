@@ -1,0 +1,114 @@
+"""Streamlit UI comparing text, vector, and hybrid retrieval side by side.
+
+Each column runs one first-stage retriever. A single toggle enables Voyage
+rerank-2.5 (with an optional instruction) for all three at once.
+
+Run:
+    streamlit run app.py
+"""
+import streamlit as st
+
+import config
+import rag
+
+MODES = [
+    ("text", "Text only (BM25)"),
+    ("vector", "Vector only"),
+    ("hybrid", "Hybrid (RRF)"),
+]
+
+
+def score_str(doc):
+    """Render whichever score the retrieval/rerank stage attached to a doc."""
+    if doc.get("rerank_score") is not None:
+        return f"rerank {doc['rerank_score']:.3f}"
+    if doc.get("rrf_score") is not None:
+        return f"rrf {doc['rrf_score']:.4f}"
+    if doc.get("vector_score") is not None:
+        return f"vector {doc['vector_score']:.3f}"
+    if doc.get("text_score") is not None:
+        return f"text {doc['text_score']:.3f}"
+    return "n/a"
+
+
+def run_mode(mode, query, instruction, use_reranker, first_stage_k, top_k, generate):
+    candidates = rag.first_stage_retrieve(query, retrieval=mode, limit=first_stage_k)
+    if use_reranker:
+        contexts = rag.rerank_documents(
+            query, candidates, top_k=top_k, instruction=instruction
+        )
+    else:
+        contexts = candidates[:top_k]
+    answer = rag.generate_answer(query, contexts) if (generate and contexts) else None
+    return contexts, answer
+
+
+def render_column(label, mode, params):
+    st.subheader(label)
+    flags = "reranked" if params["use_reranker"] else "first-stage order"
+    if params["use_reranker"] and params["instruction"]:
+        flags += " · instruction"
+    st.caption(flags)
+    try:
+        contexts, answer = run_mode(mode, **params)
+    except Exception as exc:  # surface config/Atlas/API errors per column
+        st.error(f"{type(exc).__name__}: {exc}")
+        return
+    if answer is not None:
+        st.markdown("**Answer**")
+        st.write(answer)
+    st.markdown("**Retrieved contexts**")
+    if not contexts:
+        st.write("_No results._")
+    for i, doc in enumerate(contexts, 1):
+        with st.expander(f"{i}. {doc['title']}  ·  {score_str(doc)}"):
+            st.write(doc["text"])
+
+
+def main():
+    st.set_page_config(page_title="Reranker RAG Demo", layout="wide")
+    st.title("Voyage rerank-2.5 — Retrieval Comparison")
+    st.caption(
+        f"Embeddings: {config.VOYAGE_EMBED_MODEL} · "
+        f"Reranker: {config.VOYAGE_RERANK_MODEL} · LLM: {config.GROVE_MODEL}"
+    )
+
+    with st.sidebar:
+        st.header("Settings")
+        use_reranker = st.checkbox("Enable reranking (rerank-2.5)", value=True)
+        instruction = st.text_area(
+            "Reranker instruction (optional)",
+            value="",
+            help="Natural-language steer applied when reranking is enabled.",
+        )
+        first_stage_k = st.slider("First-stage candidates (k)", 5, 50, 20)
+        top_k = st.slider("Contexts kept (top_k)", 1, 10, 3)
+        generate = st.checkbox(
+            "Generate LLM answers", value=True, help="Calls the LLM once per column."
+        )
+
+    query = st.text_input("Query", value="How do I recharge it?")
+    run = st.button("Run comparison", type="primary")
+
+    if not run:
+        st.info("Enter a query and click **Run comparison**.")
+        return
+    if not query.strip():
+        st.warning("Please enter a query.")
+        return
+
+    params = {
+        "query": query.strip(),
+        "instruction": instruction.strip() or None,
+        "use_reranker": use_reranker,
+        "first_stage_k": first_stage_k,
+        "top_k": top_k,
+        "generate": generate,
+    }
+    for col, (mode, label) in zip(st.columns(len(MODES)), MODES):
+        with col:
+            render_column(label, mode, params)
+
+
+if __name__ == "__main__":
+    main()
