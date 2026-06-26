@@ -10,37 +10,78 @@ import config
 
 def embed_query(query: str) -> List[float]:
     vo = config.get_voyage_client()
-    result = vo.embed([query], model=config.VOYAGE_EMBED_MODEL, input_type="query")
+    if config.VOYAGE_CONTEXTUAL:
+        result = vo.contextualized_embed(
+            [[query]], model=config.VOYAGE_EMBED_MODEL, input_type="query",
+            output_dimension=config.EMBED_DIMENSIONS)
+        return result.results[0].embeddings[0]
+    result = vo.embed([query], model=config.VOYAGE_EMBED_MODEL, input_type="query",
+                      output_dimension=config.EMBED_DIMENSIONS)
     return result.embeddings[0]
 
 
+def _vector_filter(filters: Optional[dict]) -> Optional[dict]:
+    """Build an Atlas $vectorSearch filter from {path: value | [values]}."""
+    if not filters:
+        return None
+    clauses = []
+    for path, value in filters.items():
+        if isinstance(value, (list, tuple, set)):
+            clauses.append({path: {"$in": list(value)}})
+        else:
+            clauses.append({path: {"$eq": value}})
+    return clauses[0] if len(clauses) == 1 else {"$and": clauses}
+
+
+def _text_filter_clauses(filters: Optional[dict]) -> list:
+    """Build Atlas Search filter clauses from {path: value | [values]}."""
+    if not filters:
+        return []
+    clauses = []
+    for path, value in filters.items():
+        if isinstance(value, (list, tuple, set)):
+            clauses.append({"in": {"path": path, "value": list(value)}})
+        else:
+            clauses.append({"equals": {"path": path, "value": value}})
+    return clauses
+
+
 def vector_search(
-    query: str, limit: int = 10, num_candidates: Optional[int] = None
+    query: str,
+    limit: int = 10,
+    num_candidates: Optional[int] = None,
+    filters: Optional[dict] = None,
 ) -> List[dict]:
     """First-stage dense retrieval using Atlas Vector Search.
 
     ``numCandidates`` defaults to ~15x ``limit`` (best practice is 10-20x) so the
     first stage surfaces a deep enough pool for the reranker to work with.
+    ``filters`` applies a metadata pre-filter (requires filter fields in the index).
     """
     if num_candidates is None:
         num_candidates = max(limit * 15, 100)
     collection = config.get_collection()
+    vsearch = {
+        "index": config.ATLAS_VECTOR_INDEX,
+        "path": "embedding",
+        "queryVector": embed_query(query),
+        "numCandidates": num_candidates,
+        "limit": limit,
+    }
+    vfilter = _vector_filter(filters)
+    if vfilter:
+        vsearch["filter"] = vfilter
     pipeline = [
-        {
-            "$vectorSearch": {
-                "index": config.ATLAS_VECTOR_INDEX,
-                "path": "embedding",
-                "queryVector": embed_query(query),
-                "numCandidates": num_candidates,
-                "limit": limit,
-            }
-        },
+        {"$vectorSearch": vsearch},
         {
             "$project": {
                 "_id": 0,
                 "id": 1,
+                "doc_id": 1,
+                "chunk_index": 1,
                 "title": 1,
                 "text": 1,
+                "metadata": 1,
                 "vector_score": {"$meta": "vectorSearchScore"},
             }
         },
@@ -48,23 +89,30 @@ def vector_search(
     return list(collection.aggregate(pipeline))
 
 
-def text_search(query: str, limit: int = 10) -> List[dict]:
+def text_search(query: str, limit: int = 10, filters: Optional[dict] = None) -> List[dict]:
     """First-stage lexical (BM25) retrieval using Atlas Search."""
     collection = config.get_collection()
+    text_op = {"text": {"query": query, "path": ["title", "text"]}}
+    filter_clauses = _text_filter_clauses(filters)
+    if filter_clauses:
+        search = {
+            "index": config.ATLAS_TEXT_INDEX,
+            "compound": {"must": [text_op], "filter": filter_clauses},
+        }
+    else:
+        search = {"index": config.ATLAS_TEXT_INDEX, **text_op}
     pipeline = [
-        {
-            "$search": {
-                "index": config.ATLAS_TEXT_INDEX,
-                "text": {"query": query, "path": ["title", "text"]},
-            }
-        },
+        {"$search": search},
         {"$limit": limit},
         {
             "$project": {
                 "_id": 0,
                 "id": 1,
+                "doc_id": 1,
+                "chunk_index": 1,
                 "title": 1,
                 "text": 1,
+                "metadata": 1,
                 "text_score": {"$meta": "searchScore"},
             }
         },
@@ -95,20 +143,94 @@ def fuse_rrf(result_lists: List[List[dict]], k: int = 60, limit: int = 10) -> Li
     return fused
 
 
-def hybrid_search(query: str, limit: int = 10) -> List[dict]:
-    """First-stage hybrid retrieval: vector + BM25 fused with RRF."""
-    vec = vector_search(query, limit=limit)
-    txt = text_search(query, limit=limit)
-    return fuse_rrf([vec, txt], limit=limit)
+RANK_FUSION_OVERFETCH = 3  # per-arm candidate depth (x limit) before fusion
 
 
-def first_stage_retrieve(query: str, retrieval: str = "vector", limit: int = 10) -> List[dict]:
+def _rank_fusion_pipeline(
+    query: str,
+    query_vector: List[float],
+    limit: int,
+    filters: Optional[dict] = None,
+    overfetch: int = RANK_FUSION_OVERFETCH,
+) -> list:
+    """Build a single Atlas ``$rankFusion`` aggregation fusing vector + BM25 arms.
+
+    Each arm overfetches ``limit * overfetch`` candidates so the server-side RRF
+    draws from a deeper pool than the final ``limit``. The fused relevance is
+    projected as ``rrf_score`` (Atlas exposes it via ``{$meta: "score"}``).
+    """
+    arm_limit = max(limit * overfetch, limit)
+    vsearch = {
+        "index": config.ATLAS_VECTOR_INDEX,
+        "path": "embedding",
+        "queryVector": query_vector,
+        "numCandidates": max(arm_limit * 15, 100),
+        "limit": arm_limit,
+    }
+    vfilter = _vector_filter(filters)
+    if vfilter:
+        vsearch["filter"] = vfilter
+
+    text_op = {"text": {"query": query, "path": ["title", "text"]}}
+    filter_clauses = _text_filter_clauses(filters)
+    if filter_clauses:
+        search = {
+            "index": config.ATLAS_TEXT_INDEX,
+            "compound": {"must": [text_op], "filter": filter_clauses},
+        }
+    else:
+        search = {"index": config.ATLAS_TEXT_INDEX, **text_op}
+
+    return [
+        {
+            "$rankFusion": {
+                "input": {
+                    "pipelines": {
+                        "vector": [{"$vectorSearch": vsearch}],
+                        "text": [{"$search": search}, {"$limit": arm_limit}],
+                    }
+                },
+                "combination": {"weights": {"vector": 1.0, "text": 1.0}},
+            }
+        },
+        {"$limit": limit},
+        {
+            "$project": {
+                "_id": 0,
+                "id": 1,
+                "doc_id": 1,
+                "chunk_index": 1,
+                "title": 1,
+                "text": 1,
+                "metadata": 1,
+                "rrf_score": {"$meta": "score"},
+            }
+        },
+    ]
+
+
+def hybrid_search(query: str, limit: int = 10, filters: Optional[dict] = None) -> List[dict]:
+    """First-stage hybrid retrieval using Atlas native ``$rankFusion``.
+
+    Vector and BM25 arms each overfetch a deeper candidate pool, then Atlas fuses
+    them server-side with reciprocal rank fusion in one aggregation (no client-side
+    round-trips). ``fuse_rrf`` is retained for the unit tests and as a reference
+    implementation of the same scoring.
+    """
+    collection = config.get_collection()
+    pipeline = _rank_fusion_pipeline(query, embed_query(query), limit, filters)
+    return list(collection.aggregate(pipeline))
+
+
+def first_stage_retrieve(
+    query: str, retrieval: str = "vector", limit: int = 10, filters: Optional[dict] = None
+) -> List[dict]:
     """Dispatch to the configured first-stage retriever (text, vector, or hybrid)."""
     if retrieval == "hybrid":
-        return hybrid_search(query, limit=limit)
+        return hybrid_search(query, limit=limit, filters=filters)
     if retrieval == "text":
-        return text_search(query, limit=limit)
-    return vector_search(query, limit=limit)
+        return text_search(query, limit=limit, filters=filters)
+    return vector_search(query, limit=limit, filters=filters)
 
 
 def _query_with_instruction(query: str, instruction: Optional[str]) -> str:
@@ -144,19 +266,29 @@ def rerank_documents(
 
 
 def generate_answer(query: str, context_docs: List[dict]) -> str:
-    """Generate a grounded answer from the retrieved context via the Grove gateway."""
+    """Generate a grounded, source-cited answer via the Grove gateway.
+
+    Each context is numbered ``[1..N]`` (matching the order of ``context_docs``)
+    and the model is asked to cite the source numbers it used, so the caller can
+    map citations back to the retrieved chunks.
+    """
     client = config.get_llm_client()
-    context = "\n\n".join(f"[{d['title']}] {d['text']}" for d in context_docs)
+    context = "\n\n".join(
+        f"[{i}] {d['title']}: {d['text']}" for i, d in enumerate(context_docs, 1)
+    )
     messages = [
         {
             "role": "system",
             "content": (
-                "You are a customer-support assistant for Atlas Outfitters. "
-                "Answer the question using ONLY the provided context. "
-                "If the context does not contain the answer, say you don't know."
+                "You are a B2B customer-support assistant for Atlas Industrial "
+                "Supply, a distributor of industrial components and MRO supplies. "
+                "Answer the question using ONLY the numbered sources provided. "
+                "Cite the source number(s) you used in square brackets (e.g. [1], "
+                "[2]) immediately after the claim they support. "
+                "If the sources do not contain the answer, say you don't know."
             ),
         },
-        {"role": "user", "content": f"Context:\n{context}\n\nQuestion: {query}"},
+        {"role": "user", "content": f"Sources:\n{context}\n\nQuestion: {query}"},
     ]
     response = client.chat.completions.create(
         model=config.GROVE_MODEL, messages=messages
@@ -171,9 +303,12 @@ def answer_query(
     first_stage_k: int = 10,
     top_k: int = 3,
     retrieval: str = "vector",
+    filters: Optional[dict] = None,
 ) -> dict:
     """Run the full pipeline and return the contexts used plus the final answer."""
-    candidates = first_stage_retrieve(query, retrieval=retrieval, limit=first_stage_k)
+    candidates = first_stage_retrieve(
+        query, retrieval=retrieval, limit=first_stage_k, filters=filters
+    )
     if use_reranker:
         contexts = rerank_documents(query, candidates, top_k=top_k, instruction=instruction)
     else:

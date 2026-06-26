@@ -5,3 +5,6 @@ __pycache__/
 
 # Generated synthetic datasets (regenerate with generate_data.py)
 data/documents_*.json
+
+# Per-variant logs from scripts/compare_variants.sh
+results/

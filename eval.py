@@ -48,7 +48,19 @@ def mrr(ranked_ids, relevant):
 
 
 def _ids(docs):
-    return [d["id"] for d in docs]
+    """Ranked parent-document ids, deduped in order.
+
+    Retrieval returns chunks, but gold labels are document-level, so collapse
+    chunks of the same document to their parent ``doc_id`` (keeping first rank).
+    """
+    seen = set()
+    ranked = []
+    for d in docs:
+        doc_id = d.get("doc_id", d["id"])
+        if doc_id not in seen:
+            seen.add(doc_id)
+            ranked.append(doc_id)
+    return ranked
 
 
 def _score(ranked_ids, relevant):

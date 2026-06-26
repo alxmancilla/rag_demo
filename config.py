@@ -30,9 +30,22 @@ ATLAS_VECTOR_INDEX = os.getenv("ATLAS_VECTOR_INDEX", "vector_index")
 ATLAS_TEXT_INDEX = os.getenv("ATLAS_TEXT_INDEX", "text_index")
 
 # --- Voyage AI ---
-VOYAGE_EMBED_MODEL = os.getenv("VOYAGE_EMBED_MODEL", "voyage-3.5")
+VOYAGE_EMBED_MODEL = os.getenv("VOYAGE_EMBED_MODEL", "voyage-4")
 VOYAGE_RERANK_MODEL = os.getenv("VOYAGE_RERANK_MODEL", "rerank-2.5")
-EMBED_DIMENSIONS = 1024  # voyage-3.5 default output dimension
+# Voyage 4 (and voyage-context-3) support flexible output dimensions; set
+# EMBED_DIMENSIONS to 256, 512, 1024 (default), or 2048 to trade recall for
+# storage/latency. Must match the numDimensions in the Atlas vector index, so a
+# change here requires a re-ingest with --reindex.
+EMBED_DIMENSIONS = int(os.getenv("EMBED_DIMENSIONS", "1024"))
+# Atlas automatic vector quantization: "none" (default), "scalar" (int8), or
+# "binary". Atlas stores compressed vectors and rescores with the full-fidelity
+# copy, cutting memory/latency at scale. Opt in via VECTOR_QUANTIZATION; the
+# stored embeddings stay float, so only the index definition changes (--reindex).
+VECTOR_QUANTIZATION = os.getenv("VECTOR_QUANTIZATION", "none").lower()
+# Contextual mode: set VOYAGE_EMBED_MODEL=voyage-context-3 to embed each chunk
+# with awareness of its whole parent document. Same dimensions, so the Atlas index
+# is unchanged; best for long, multi-chunk docs (e.g. the --source-dir path).
+VOYAGE_CONTEXTUAL = VOYAGE_EMBED_MODEL.startswith("voyage-context")
 
 # --- Grove (OpenAI-compatible) ---
 GROVE_BASE_URL = os.getenv("GROVE_BASE_URL", "")

@@ -3,3 +3,4 @@ voyageai>=0.4.1
 openai>=2.43.0
 python-dotenv>=1.2.2
 streamlit>=1.58.0
+pypdf>=6.14.2

@@ -6,6 +6,9 @@ rerank-2.5 (with an optional instruction) for all three at once.
 Run:
     streamlit run app.py
 """
+import json
+import os
+
 import streamlit as st
 
 import config
@@ -16,6 +19,24 @@ MODES = [
     ("vector", "Vector only"),
     ("hybrid", "Hybrid (RRF)"),
 ]
+
+# Metadata fields exposed as sidebar filters (Atlas index must allow filtering).
+FILTER_FIELDS = ["doc_type", "region", "supplier", "version"]
+DATA_FILE = os.path.join(os.path.dirname(__file__), "data", "documents.json")
+
+
+@st.cache_data
+def filter_options():
+    """Distinct values per filter field, read from the curated corpus."""
+    with open(DATA_FILE, "r", encoding="utf-8") as fh:
+        docs = json.load(fh)
+    options = {field: set() for field in FILTER_FIELDS}
+    for doc in docs:
+        meta = doc.get("metadata") or {}
+        for field in FILTER_FIELDS:
+            if meta.get(field) is not None:
+                options[field].add(meta[field])
+    return {field: sorted(values) for field, values in options.items()}
 
 
 def score_str(doc):
@@ -31,8 +52,19 @@ def score_str(doc):
     return "n/a"
 
 
-def run_mode(mode, query, instruction, use_reranker, first_stage_k, top_k, generate):
-    candidates = rag.first_stage_retrieve(query, retrieval=mode, limit=first_stage_k)
+def source_ref(doc):
+    """Citation reference: parent doc id, with a #chunk suffix when chunked."""
+    doc_id = doc.get("doc_id", doc["id"])
+    if doc.get("id") == doc_id:
+        return doc_id
+    return f"{doc_id}#{doc.get('chunk_index', 0)}"
+
+
+def run_mode(mode, query, instruction, use_reranker, first_stage_k, top_k, generate,
+             filters=None):
+    candidates = rag.first_stage_retrieve(
+        query, retrieval=mode, limit=first_stage_k, filters=filters
+    )
     if use_reranker:
         contexts = rag.rerank_documents(
             query, candidates, top_k=top_k, instruction=instruction
@@ -57,11 +89,19 @@ def render_column(label, mode, params):
     if answer is not None:
         st.markdown("**Answer**")
         st.write(answer)
-    st.markdown("**Retrieved contexts**")
+    st.markdown("**Sources** (the answer cites these as `[n]`)")
     if not contexts:
         st.write("_No results._")
     for i, doc in enumerate(contexts, 1):
-        with st.expander(f"{i}. {doc['title']}  ·  {score_str(doc)}"):
+        with st.expander(f"[{i}] {doc['title']}  ·  {score_str(doc)}"):
+            meta = doc.get("metadata") or {}
+            caption = f"source: {source_ref(doc)}"
+            if meta:
+                caption += (
+                    f" · {meta.get('doc_type', '—')} · {meta.get('supplier', '—')} · "
+                    f"{meta.get('region', '—')} · v{meta.get('version', '—')}"
+                )
+            st.caption(caption)
             st.write(doc["text"])
 
 
@@ -87,6 +127,19 @@ def main():
             "Generate LLM answers", value=True, help="Calls the LLM once per column."
         )
 
+        st.subheader("Metadata filters")
+        st.caption("Restrict first-stage retrieval to matching documents.")
+        options = filter_options()
+        selected = {
+            field: st.multiselect(field, options[field]) for field in FILTER_FIELDS
+        }
+        # Map selections to metadata.<field> paths; empty selections = no filter.
+        filters = {
+            f"metadata.{field}": values
+            for field, values in selected.items()
+            if values
+        } or None
+
     query = st.text_input("Query", value="How do I recharge it?")
     run = st.button("Run comparison", type="primary")
 
@@ -104,6 +157,7 @@ def main():
         "first_stage_k": first_stage_k,
         "top_k": top_k,
         "generate": generate,
+        "filters": filters,
     }
     for col, (mode, label) in zip(st.columns(len(MODES)), MODES):
         with col:
