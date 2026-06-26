@@ -190,6 +190,17 @@ def _estimate_tokens(text):
     return len(text or "") // 4 + 1
 
 
+def _embed_text(chunk):
+    """Embedding input for a chunk: title prepended to text when present.
+
+    Shared by the standard and contextual paths so a chunk is embedded from the
+    same text regardless of model (title carries signal and must not be dropped).
+    """
+    title = (chunk.get("title") or "").strip()
+    text = chunk.get("text", "")
+    return f"{title}\n{text}" if title else text
+
+
 def _batch_by_budget(items, sizer, max_count, max_tokens):
     """Yield batches bounded by both an item count and an estimated-token budget.
 
@@ -234,10 +245,10 @@ def _embed_contextual(vo, docs):
     groups = _group_by_doc(docs)
     done = 0
     for batch in _batch_by_budget(
-        groups, lambda g: sum(_estimate_tokens(c["text"]) for c in g),
+        groups, lambda g: sum(_estimate_tokens(_embed_text(c)) for c in g),
         CONTEXT_DOC_BATCH, TOKEN_BUDGET,
     ):
-        inputs = [[c["text"] for c in group] for group in batch]
+        inputs = [[_embed_text(c) for c in group] for group in batch]
         result = _with_retries(
             "contextual embed", vo.contextualized_embed, inputs,
             model=config.VOYAGE_EMBED_MODEL, input_type="document",
@@ -255,7 +266,7 @@ def embed_documents(docs):
     vo = config.get_voyage_client()
     if config.VOYAGE_CONTEXTUAL:
         return _embed_contextual(vo, docs)
-    pairs = [(d, f"{d['title']}\n{d['text']}") for d in docs]
+    pairs = [(d, _embed_text(d)) for d in docs]
     done = 0
     for batch in _batch_by_budget(
         pairs, lambda p: _estimate_tokens(p[1]), EMBED_BATCH, TOKEN_BUDGET

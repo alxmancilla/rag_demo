@@ -280,6 +280,13 @@ class TestContextualScatter(unittest.TestCase):
         self.assertEqual(vo.calls[0][2], "document")
         self.assertEqual(vo.calls[0][3], config.EMBED_DIMENSIONS)
 
+    def test_includes_title_in_input(self):
+        # Title must be prepended (same input as the standard path), not dropped.
+        chunks = [{"id": "a", "doc_id": "a", "title": "T", "text": "body"}]
+        vo = _StubVoyage()
+        ingest._embed_contextual(vo, chunks)
+        self.assertEqual(vo.calls[0][0], [["T\nbody"]])
+
 
 class TestRankFusionPipeline(unittest.TestCase):
     def test_structure_and_overfetch(self):

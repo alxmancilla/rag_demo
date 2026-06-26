@@ -174,7 +174,9 @@ your gateway expects a different header (e.g. `Authorization` or
 
    Ingestion automatically groups each document's chunks and sends them together
    so every chunk vector also encodes document-level context; the query side
-   switches to the same model. Output honors `EMBED_DIMENSIONS` just like
+   switches to the same model. Each chunk is embedded from its `title` + `text`
+   (the same input the standard `voyage-4` path uses, so switching models never
+   silently changes what gets embedded). Output honors `EMBED_DIMENSIONS` just like
    `voyage-4`, so the Atlas index is unchanged when the dimensions match. The
    model is what differs, so query and document vectors must come from the
    **same** model — re-ingest the corpus whenever you flip `VOYAGE_EMBED_MODEL`
@@ -236,13 +238,14 @@ NDCG@10 / MRR substantially over the same query without it.
 
 ## Tests
 
-`test_rag.py` is a unit-test suite (50 tests) that exercises the pure logic
+`test_rag.py` is a unit-test suite (51 tests) that exercises the pure logic
 without needing Atlas credentials or network access: RRF fusion, the native
 `$rankFusion` pipeline builder (arm overfetch, filter push-down, fused-score
 projection), the metadata-filter builders (`$vectorSearch` `filter` and `$search`
 `compound.filter`), the instruction helper, the word-window chunker, the raw-file
 loader (id / title / `doc_type` derivation), the contextual-embedding grouping /
-scatter, the vector-index definition (flexible dims + quantization), token-budget
+scatter (with the title-inclusive input shared by both embed paths), the
+vector-index definition (flexible dims + quantization), token-budget
 batching and retry/backoff, the `demo.py` `--filter` parser, rerank guards, and
 the evaluation metrics (Recall@5 / NDCG@10 / MRR, including chunk→`doc_id` collapsing).
 
@@ -257,8 +260,9 @@ side by side — **text only (BM25)**, **vector only**, and **hybrid
 (`$rankFusion`)** — in three columns. A single sidebar toggle enables Voyage `rerank-2.5` for all three
 at once, with an optional instruction box and `k` / `top_k` controls. The sidebar
 also exposes **metadata filters** (`doc_type`, `region`, `supplier`, `version`)
-that pre-filter retrieval inside Atlas, and LLM answer generation can be turned
-off to compare retrieval only.
+that pre-filter retrieval inside Atlas — the dropdown values are read from the
+active collection, so they always match the corpus that is actually indexed —
+and LLM answer generation can be turned off to compare retrieval only.
 
 ```bash
 streamlit run app.py

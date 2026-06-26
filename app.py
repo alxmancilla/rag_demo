@@ -6,9 +6,6 @@ rerank-2.5 (with an optional instruction) for all three at once.
 Run:
     streamlit run app.py
 """
-import json
-import os
-
 import streamlit as st
 
 import config
@@ -17,26 +14,24 @@ import rag
 MODES = [
     ("text", "Text only (BM25)"),
     ("vector", "Vector only"),
-    ("hybrid", "Hybrid (RRF)"),
+    ("hybrid", "Hybrid ($rankFusion)"),
 ]
 
 # Metadata fields exposed as sidebar filters (Atlas index must allow filtering).
 FILTER_FIELDS = ["doc_type", "region", "supplier", "version"]
-DATA_FILE = os.path.join(os.path.dirname(__file__), "data", "documents.json")
 
 
 @st.cache_data
 def filter_options():
-    """Distinct values per filter field, read from the curated corpus."""
-    with open(DATA_FILE, "r", encoding="utf-8") as fh:
-        docs = json.load(fh)
-    options = {field: set() for field in FILTER_FIELDS}
-    for doc in docs:
-        meta = doc.get("metadata") or {}
-        for field in FILTER_FIELDS:
-            if meta.get(field) is not None:
-                options[field].add(meta[field])
-    return {field: sorted(values) for field, values in options.items()}
+    """Distinct values per filter field, read from the active collection so the
+    dropdowns reflect whatever corpus is actually indexed (not a static file)."""
+    collection = config.get_collection()
+    return {
+        field: sorted(
+            v for v in collection.distinct(f"metadata.{field}") if v is not None
+        )
+        for field in FILTER_FIELDS
+    }
 
 
 def score_str(doc):
