@@ -24,10 +24,11 @@ mkdir -p results
 
 echo "data=${DATA}  max_parallel=${MAX_PARALLEL}  variants=${#VARIANTS[@]}"
 for v in "${VARIANTS[@]}"; do
-  read -r name dims quant model <<< "$v"
+  read -r name dims quant model qmodel <<< "$v"
+  qmodel="${qmodel:-$model}"
   while [ "$(jobs -rp | wc -l)" -ge "$MAX_PARALLEL" ]; do sleep 2; done
-  echo "launch  ${name} (dims=${dims} quant=${quant} model=${model})"
-  bash scripts/run_variant.sh "$name" "$dims" "$quant" "$model" "$DATA" \
+  echo "launch  ${name} (dims=${dims} quant=${quant} model=${model} query_model=${qmodel})"
+  bash scripts/run_variant.sh "$name" "$dims" "$quant" "$model" "$qmodel" "$DATA" \
       > "results/${name}.log" 2>&1 &
 done
 wait
@@ -35,9 +36,10 @@ wait
 echo
 echo "===================== SUMMARY ====================="
 for v in "${VARIANTS[@]}"; do
-  read -r name dims quant model <<< "$v"
+  read -r name dims quant model qmodel <<< "$v"
+  qmodel="${qmodel:-$model}"
   log="results/${name}.log"
-  echo "----- ${name}  (dims=${dims} quant=${quant} model=${model}) -----"
+  echo "----- ${name}  (dims=${dims} quant=${quant} model=${model} query_model=${qmodel}) -----"
   if [ -f "$log" ] && grep -q "STANDARD QUERIES" "$log"; then
     grep -A6 "STANDARD QUERIES" "$log"
     grep -E "eval elapsed" "$log" || true

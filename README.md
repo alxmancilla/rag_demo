@@ -32,13 +32,16 @@ on first-stage retrieval** — along the two axes from the Voyage blog post:
 - **Ingestion from a JSON corpus or raw files** — `.md` / `.txt` / `.pdf`
   (PDF text via `pypdf`) — with a configurable word-window **chunker** that keeps
   a `doc_id` back-reference on every chunk.
-- **`voyage-4` embeddings** with **flexible output dimensions** (`256` / `512` /
-  `1024` / `2048` via `EMBED_DIMENSIONS`) and optional **Atlas vector
-  quantization** (`scalar`/`binary` via `VECTOR_QUANTIZATION`) for a
-  storage/latency vs. recall trade-off. Plus an optional **contextualized-chunk
-  mode** (`voyage-context-3`): set `VOYAGE_EMBED_MODEL=voyage-context-3` to embed
-  each chunk with awareness of its parent document — most useful on long,
-  multi-chunk files from `--source-dir`.
+- **Voyage 4 embeddings** (default `voyage-4-large`, the flagship MoE model) with
+  **flexible output dimensions** (`256` / `512` / `1024` / `2048` via
+  `EMBED_DIMENSIONS`) and optional **Atlas vector quantization**
+  (`scalar`/`binary` via `VECTOR_QUANTIZATION`) for a storage/latency vs. recall
+  trade-off. The Voyage 4 family shares one embedding space, so you can embed the
+  corpus with `voyage-4-large` and query with a cheaper member (e.g. `voyage-4-lite`
+  via `VOYAGE_QUERY_MODEL`) — **asymmetric retrieval**. Plus an optional
+  **contextualized-chunk mode** (`voyage-context-3`): set
+  `VOYAGE_EMBED_MODEL=voyage-context-3` to embed each chunk with awareness of its
+  parent document — most useful on long, multi-chunk files from `--source-dir`.
 - **Resilient ingestion** — token-budgeted embed batches and exponential-backoff
   retries on transient API failures, with a non-destructive, resumable write path
   (only the run's `doc_id`s are replaced; the collection is never emptied mid-run).
@@ -74,7 +77,7 @@ pieces for your own stack.
 | ---------------- | ------------------------------------------- |
 | Source loading   | JSON corpus or raw `.md` / `.txt` / `.pdf` files (PDF via `pypdf`) |
 | Chunking         | Word-window splitter at ingest (configurable size/overlap; keeps `doc_id`) |
-| Embeddings       | Voyage `voyage-4` (flexible `256`/`512`/`1024`/`2048` dims; optional `voyage-context-3` contextualized-chunk mode), optional Atlas `scalar`/`binary` quantization |
+| Embeddings       | Voyage 4 family (default `voyage-4-large`; flexible `256`/`512`/`1024`/`2048` dims; shared-space **asymmetric retrieval** via `VOYAGE_QUERY_MODEL`; optional `voyage-context-3` contextualized-chunk mode), optional Atlas `scalar`/`binary` quantization |
 | First-stage search | Atlas Vector Search (`$vectorSearch`) and/or BM25 (`$search`); hybrid fuses both via native **`$rankFusion`** (server-side RRF) |
 | Filtering        | Optional metadata pre-filter (`supplier` / `region` / `version` / `doc_type`) |
 | Reranking        | Voyage `rerank-2.5`                         |
@@ -99,7 +102,7 @@ cp .env.example .env   # then edit .env with your credentials
 Environment variables (see `.env.example`):
 
 - `MONGODB_URI`, `MONGODB_DB`, `MONGODB_COLLECTION`, `ATLAS_VECTOR_INDEX`, `ATLAS_TEXT_INDEX`
-- `VOYAGE_API_KEY`, `VOYAGE_EMBED_MODEL`, `VOYAGE_RERANK_MODEL`, `EMBED_DIMENSIONS`, `VECTOR_QUANTIZATION`
+- `VOYAGE_API_KEY`, `VOYAGE_EMBED_MODEL`, `VOYAGE_QUERY_MODEL`, `VOYAGE_RERANK_MODEL`, `EMBED_DIMENSIONS`, `VECTOR_QUANTIZATION`
 - `GROVE_API_KEY`, `GROVE_BASE_URL`, `GROVE_MODEL`, `GROVE_API_KEY_HEADER`
 
 Grove sits behind an Azure API Management gateway, so the LLM client sends the
@@ -155,17 +158,33 @@ your gateway expects a different header (e.g. `Authorization` or
    `VECTOR_QUANTIZATION`) re-run with `--reindex` to drop and rebuild the
    vector + text indexes.
 
-   **Flexible dimensions & quantization (optional).** `voyage-4` can emit vectors
-   at `256` / `512` / `1024` (default) / `2048` dimensions — set `EMBED_DIMENSIONS`
-   to trade recall for storage/latency. Independently, set `VECTOR_QUANTIZATION`
-   to `scalar` (int8) or `binary` to have Atlas store a compressed index and
-   rescore with the full-fidelity vectors. Both touch the index definition, so
-   re-ingest with `--reindex` after changing either.
+   **Flexible dimensions & quantization (optional).** Voyage 4 models can emit
+   vectors at `256` / `512` / `1024` (default) / `2048` dimensions — set
+   `EMBED_DIMENSIONS` to trade recall for storage/latency. Independently, set
+   `VECTOR_QUANTIZATION` to `scalar` (int8) or `binary` to have Atlas store a
+   compressed index and rescore with the full-fidelity vectors. Both touch the
+   index definition, so re-ingest with `--reindex` after changing either.
+
+   **Asymmetric retrieval (optional).** The Voyage 4 family (`voyage-4-large`,
+   `voyage-4`, `voyage-4-lite`, `voyage-4-nano`) shares a single embedding space,
+   so query and document vectors are interchangeable across members. Embed the
+   corpus once with the flagship `voyage-4-large` (a one-time accuracy cost) and
+   embed queries with a cheaper model at serving time via `VOYAGE_QUERY_MODEL`:
+
+   ```bash
+   # in .env:  VOYAGE_EMBED_MODEL="voyage-4-large"   # documents (re-ingest once)
+   #           VOYAGE_QUERY_MODEL="voyage-4-lite"     # queries (no re-ingest)
+   ```
+
+   Leave `VOYAGE_QUERY_MODEL` unset for symmetric retrieval (query model = document
+   model). Only mix models within the **same** space (all Voyage 4); pairing
+   `voyage-context-3` with a `voyage-4*` corpus does not share a space and breaks
+   retrieval.
 
    **Contextualized chunk embeddings (optional).** By default chunks are embedded
-   independently with `voyage-4`. To instead embed each chunk with awareness of
-   its parent document — which helps most on long, multi-chunk files — set the
-   embedding model to `voyage-context-3`:
+   independently with the configured Voyage 4 model. To instead embed each chunk
+   with awareness of its parent document — which helps most on long, multi-chunk
+   files — set the embedding model to `voyage-context-3`:
 
    ```bash
    # in .env:  VOYAGE_EMBED_MODEL="voyage-context-3"
@@ -175,12 +194,14 @@ your gateway expects a different header (e.g. `Authorization` or
    Ingestion automatically groups each document's chunks and sends them together
    so every chunk vector also encodes document-level context; the query side
    switches to the same model. Each chunk is embedded from its `title` + `text`
-   (the same input the standard `voyage-4` path uses, so switching models never
+   (the same input the standard Voyage 4 path uses, so switching models never
    silently changes what gets embedded). Output honors `EMBED_DIMENSIONS` just like
-   `voyage-4`, so the Atlas index is unchanged when the dimensions match. The
-   model is what differs, so query and document vectors must come from the
-   **same** model — re-ingest the corpus whenever you flip `VOYAGE_EMBED_MODEL`
-   between `voyage-4` and `voyage-context-3`.
+   the Voyage 4 models, so the Atlas index is unchanged when the dimensions match.
+   The model is what differs, so query and document vectors must come from the
+   **same** embedding space — re-ingest the corpus whenever you flip
+   `VOYAGE_EMBED_MODEL` between a `voyage-4*` model and `voyage-context-3`.
+   (`voyage-context-3` is not part of the Voyage 4 shared space, so it cannot be
+   mixed via `VOYAGE_QUERY_MODEL`.)
 
 3. Run the scripted demo (both scenarios):
 

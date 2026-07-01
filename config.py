@@ -30,7 +30,19 @@ ATLAS_VECTOR_INDEX = os.getenv("ATLAS_VECTOR_INDEX", "vector_index")
 ATLAS_TEXT_INDEX = os.getenv("ATLAS_TEXT_INDEX", "text_index")
 
 # --- Voyage AI ---
-VOYAGE_EMBED_MODEL = os.getenv("VOYAGE_EMBED_MODEL", "voyage-4")
+# VOYAGE_EMBED_MODEL embeds the *document* corpus. Default is the Voyage 4 flagship
+# voyage-4-large (MoE, top retrieval accuracy); voyage-4 / voyage-4-lite /
+# voyage-4-nano are lighter members of the same family. Changing it requires a
+# re-ingest (documents must be re-embedded).
+VOYAGE_EMBED_MODEL = os.getenv("VOYAGE_EMBED_MODEL", "voyage-4-large")
+# VOYAGE_QUERY_MODEL embeds queries at serving time. The Voyage 4 family shares one
+# embedding space, so a smaller/cheaper family member (e.g. voyage-4 or voyage-4-lite)
+# can query a voyage-4-large corpus -- "asymmetric retrieval": accurate document
+# vectors (a one-time cost) with a cheap/fast query model. Defaults to
+# VOYAGE_EMBED_MODEL (symmetric). Only mix models within the SAME shared space (all
+# Voyage 4); pairing voyage-context-3 with a voyage-4* corpus does NOT share a space
+# and breaks retrieval.
+VOYAGE_QUERY_MODEL = os.getenv("VOYAGE_QUERY_MODEL", VOYAGE_EMBED_MODEL)
 VOYAGE_RERANK_MODEL = os.getenv("VOYAGE_RERANK_MODEL", "rerank-2.5")
 # Voyage 4 (and voyage-context-3) support flexible output dimensions; set
 # EMBED_DIMENSIONS to 256, 512, 1024 (default), or 2048 to trade recall for
@@ -46,6 +58,9 @@ VECTOR_QUANTIZATION = os.getenv("VECTOR_QUANTIZATION", "none").lower()
 # with awareness of its whole parent document. Same dimensions, so the Atlas index
 # is unchanged; best for long, multi-chunk docs (e.g. the --source-dir path).
 VOYAGE_CONTEXTUAL = VOYAGE_EMBED_MODEL.startswith("voyage-context")
+# The query side may use a different model (asymmetric retrieval), so track its
+# contextual flag independently for embed_query.
+VOYAGE_QUERY_CONTEXTUAL = VOYAGE_QUERY_MODEL.startswith("voyage-context")
 
 # --- Grove (OpenAI-compatible) ---
 GROVE_BASE_URL = os.getenv("GROVE_BASE_URL", "")

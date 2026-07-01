@@ -413,5 +413,33 @@ class TestEvalMetrics(unittest.TestCase):
         self.assertEqual(evalmod.ndcg_at_k(["x", "y"], ["a"], k=10), 0.0)
 
 
+class TestEmbedQueryModel(unittest.TestCase):
+    """embed_query uses the (possibly asymmetric) query model, not the doc model."""
+
+    def test_defaults_query_model_to_embed_model(self):
+        # Unset VOYAGE_QUERY_MODEL mirrors the document embed model (symmetric).
+        self.assertEqual(config.VOYAGE_QUERY_MODEL, config.VOYAGE_EMBED_MODEL)
+
+    def test_embed_query_uses_query_model_and_dims(self):
+        calls = {}
+
+        class _Result:
+            embeddings = [[0.1, 0.2]]
+
+        class _VO:
+            def embed(self, texts, model, input_type, output_dimension=None):
+                calls["args"] = (texts, model, input_type, output_dimension)
+                return _Result()
+
+        with mock.patch.object(config, "get_voyage_client", return_value=_VO()), \
+                mock.patch.object(config, "VOYAGE_QUERY_MODEL", "voyage-4-lite"), \
+                mock.patch.object(config, "VOYAGE_QUERY_CONTEXTUAL", False), \
+                mock.patch.object(config, "EMBED_DIMENSIONS", 512):
+            vec = rag.embed_query("hello")
+
+        self.assertEqual(vec, [0.1, 0.2])
+        self.assertEqual(calls["args"], (["hello"], "voyage-4-lite", "query", 512))
+
+
 if __name__ == "__main__":
     unittest.main()

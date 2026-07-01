@@ -9,13 +9,15 @@ import config
 
 
 def embed_query(query: str) -> List[float]:
+    # Queries use VOYAGE_QUERY_MODEL, which may differ from the document model
+    # (asymmetric retrieval within the shared Voyage 4 embedding space).
     vo = config.get_voyage_client()
-    if config.VOYAGE_CONTEXTUAL:
+    if config.VOYAGE_QUERY_CONTEXTUAL:
         result = vo.contextualized_embed(
-            [[query]], model=config.VOYAGE_EMBED_MODEL, input_type="query",
+            [[query]], model=config.VOYAGE_QUERY_MODEL, input_type="query",
             output_dimension=config.EMBED_DIMENSIONS)
         return result.results[0].embeddings[0]
-    result = vo.embed([query], model=config.VOYAGE_EMBED_MODEL, input_type="query",
+    result = vo.embed([query], model=config.VOYAGE_QUERY_MODEL, input_type="query",
                       output_dimension=config.EMBED_DIMENSIONS)
     return result.embeddings[0]
 
